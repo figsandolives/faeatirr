@@ -1525,6 +1525,44 @@
       return 0;
     }
 
+    // العروض (مثل «عروض الجمعة البيضاء»): الصنف يحمل سعره قبل الخصم originalPrice.
+    // الفاتورة تعرض الصنف بسعره قبل الخصم، وتحت مجموع الأصناف سطر «خصم الجمعة البيضاء» (أو «خصم»).
+    // للعرض فقط: item.total والإجمالي والمحاسبة كما هي بدون تغيير.
+    function getItemOfferUnitBefore(item) {
+      const before = parseFloat(item?.originalPrice) || 0;
+      const price = parseFloat(item?.price) || 0;
+      return before > price ? before : 0;
+    }
+
+    function getItemOfferSaving(item) {
+      const before = getItemOfferUnitBefore(item);
+      if (!before) return 0;
+      return Math.round((before - (parseFloat(item.price) || 0)) * (parseFloat(item.quantity) || 0) * 1000) / 1000;
+    }
+
+    function getOrderOfferSavings(order) {
+      const groups = new Map();
+      (order?.items || []).forEach(item => {
+        const amount = getItemOfferSaving(item);
+        if (!(amount > 0)) return;
+        const label = String(item.offerLabel || '').trim() || 'خصم';
+        groups.set(label, (groups.get(label) || 0) + amount);
+      });
+      return [...groups.entries()]
+        .map(([label, amount]) => ({ label, amount: Math.round(amount * 1000) / 1000 }))
+        .sort((a, b) => (a.label === 'خصم') - (b.label === 'خصم'));
+    }
+
+    function getProductOfferFields(product) {
+      const before = parseFloat(product?.originalPrice) || 0;
+      if (!(before > (parseFloat(product?.price) || 0))) return {};
+      return {
+        originalPrice: before,
+        offerLabel: String(product.offerLabel || '').trim() || 'خصم',
+        ...(product.offerDeal ? { offerDeal: String(product.offerDeal) } : {})
+      };
+    }
+
     function getOrderItemsNetTotal(order) {
       // Orders edited from accounting keep the item rows at their gross value
       // and store the order-level discount in itemsNetTotal.  Prefer that
@@ -4774,7 +4812,8 @@ function refreshUI() {
           quantity: 1,
           unit: product.unit || '',
           notes: '',
-          total: product.price
+          total: product.price,
+          ...getProductOfferFields(product)
         });
       }
       
@@ -6093,6 +6132,7 @@ function showNumericKeypadForInvoice(index, inputField) {
             quantity: item.quantity || 0, total: item.total || 0,
             unit: item.unit || '', notes: item.notes || '',
             trolleyLineId: item.trolleyLineId || '', depositForLineId: item.depositForLineId || '',
+            ...(getItemOfferUnitBefore(item) ? { originalPrice: getItemOfferUnitBefore(item), offerLabel: item.offerLabel || 'خصم', ...(item.offerDeal ? { offerDeal: item.offerDeal } : {}) } : {}),
             ...(item.batches ? { batches: item.batches } : {})
           }));
           const order = {
@@ -6219,6 +6259,8 @@ function showNumericKeypadForInvoice(index, inputField) {
   const invoiceDiscountTotal = getOrderDiscountTotal(order);
   const invoiceItemsNetTotal = getOrderItemsNetTotal(order);
   const invoiceGrandTotal = getOrderGrandTotal(order);
+  const invoiceOfferSavings = getOrderOfferSavings(order);
+  const invoiceOfferTotal = invoiceOfferSavings.reduce((sum, row) => sum + row.amount, 0);
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
   modal.innerHTML = `
@@ -6283,11 +6325,12 @@ function showNumericKeypadForInvoice(index, inputField) {
                 <td style="padding: 4px 0; border-bottom: 1px dotted #eee;">
                   <div style="font-weight: 700;">${item.productName}</div>
                   ${item.productNameEn ? `<div style="font-size: 9px; color: #666;">${item.productNameEn}</div>` : ''}
+                  ${item.offerDeal ? `<div style="font-size: 10px; font-weight: 700; margin-top: 1px;">🎁 ${escapeHtml(item.offerDeal)}</div>` : ''}
                   ${getItemDiscountAmount(item) > 0 ? `<div style="font-size: 9px; color: #b91c1c;">خصم ${formatNumberWithThreeDecimals(item.discountPercent)}%: ${getItemDiscountAmount(item).toFixed(3)} د.ك</div>` : ''}
                   ${item.notes ? `<div style="font-size: 10px; color: #0066cc; margin-top: 2px; font-weight: 600;">📝 ${item.notes}</div>` : ''}
                 </td>
                 <td style="text-align: center; font-weight: bold; padding: 4px 0; border-bottom: 1px dotted #eee;">${item.quantity}</td>
-                <td style="text-align: left; padding: 4px 0; border-bottom: 1px dotted #eee;">${formatNumberWithThreeDecimals(item.total)}</td>
+                <td style="text-align: left; padding: 4px 0; border-bottom: 1px dotted #eee;">${formatNumberWithThreeDecimals((parseFloat(item.total) || 0) + getItemOfferSaving(item))}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -6296,8 +6339,14 @@ function showNumericKeypadForInvoice(index, inputField) {
         <div style="margin-top: 10px; border-top: 1px solid #000; padding-top: 5px; font-size: 11px;">
           <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 2px;">
             <span>مجموع الأصناف:</span>
-            <span>${invoiceItemsSubtotal.toFixed(3)} د.ك</span>
+            <span>${(invoiceItemsSubtotal + invoiceOfferTotal).toFixed(3)} د.ك</span>
           </div>
+          ${invoiceOfferSavings.map(row => `
+            <div style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; margin-bottom: 2px; color: #b91c1c;">
+              <span>${escapeHtml(row.label)}:</span>
+              <span>-${row.amount.toFixed(3)} د.ك</span>
+            </div>
+          `).join('')}
           ${invoiceDiscountTotal > 0 ? `
             <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 2px; color: #b91c1c;">
               <span>المبلغ المخصوم:</span>
@@ -6306,8 +6355,9 @@ function showNumericKeypadForInvoice(index, inputField) {
           ` : ''}
           <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 900; margin-top: 5px; border-top: 2px double #000; padding-top: 5px;">
             <span>الإجمالي:</span>
-            <span>${invoiceGrandTotal.toFixed(3)} د.ك</span>
+            <span>${invoiceOfferTotal > 0 ? `<s style="font-size: 10px; font-weight: 700; margin-inline-end: 4px;">${(invoiceGrandTotal + invoiceOfferTotal).toFixed(3)}</s>` : ''}${invoiceGrandTotal.toFixed(3)} د.ك</span>
           </div>
+          ${invoiceOfferTotal > 0 ? `<div style="text-align: center; font-size: 11px; font-weight: 800; margin-top: 4px; border: 1px dashed #000; padding: 3px;">وفّرت ${invoiceOfferTotal.toFixed(3)} د.ك 🎉</div>` : ''}
           ${order.paymentMethod === 'cash' && (parseFloat(order.cashReceived) || 0) > 0 ? `
             <div style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 5px;">
               <span>المستلم:</span>
@@ -6357,6 +6407,8 @@ function showNumericKeypadForInvoice(index, inputField) {
       const itemsSubtotal = getOrderItemsGrossTotal(order);
       const discount = getOrderDiscountTotal(order);
       const grandTotal = getOrderGrandTotal(order);
+      const offerSavings = getOrderOfferSavings(order);
+      const offerTotal = offerSavings.reduce((sum, row) => sum + row.amount, 0);
       return `<div class="cashier-whatsapp-receipt" dir="rtl" style="width:72mm;padding:8px;background:#fff;color:#000;font-family:Cairo,Arial,sans-serif;font-size:11px;line-height:1.5">
         <div style="text-align:center;border-bottom:2px dashed #000;padding-bottom:8px;margin-bottom:8px">
           <img src="logo.png" alt="" style="width:68px;height:68px;object-fit:contain;display:block;margin:0 auto 5px" onerror="this.style.display='none'">
@@ -6364,8 +6416,8 @@ function showNumericKeypadForInvoice(index, inputField) {
         </div>
         <div style="display:flex;justify-content:space-between;border-bottom:1px dashed #aaa;padding-bottom:5px;margin-bottom:6px"><span>فاتورة <b>#${escapeHtml(order.invoiceNumber)}</b></span><span>${escapeHtml(formatDate(order.timestamp))}</span></div>
         <div style="margin-bottom:7px"><b>العميل:</b> ${escapeHtml(order.customerName || '—')}<br><b>الهاتف:</b> <span dir="ltr">${escapeHtml(cashierWhatsappPhone(order.phoneNumber) || order.phoneNumber || '—')}</span>${order.address ? `<br><b>العنوان:</b> ${escapeHtml(order.address)}` : ''}</div>
-        <table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:right;border-bottom:1px solid #000;padding:3px 0">الصنف</th><th style="border-bottom:1px solid #000;padding:3px 0">الكمية</th><th style="text-align:left;border-bottom:1px solid #000;padding:3px 0">السعر</th></tr></thead><tbody>${(order.items || []).map(item => `<tr><td style="padding:4px 0;border-bottom:1px dotted #bbb">${escapeHtml(item.productName || '')}${item.notes ? `<small style="display:block">${escapeHtml(item.notes)}</small>` : ''}</td><td style="text-align:center;border-bottom:1px dotted #bbb">${Number(item.quantity || 0)}</td><td style="text-align:left;border-bottom:1px dotted #bbb">${formatNumberWithThreeDecimals(item.total)}</td></tr>`).join('')}</tbody></table>
-        <div style="margin-top:8px;border-top:1px solid #000;padding-top:5px"><div style="display:flex;justify-content:space-between"><span>مجموع الأصناف</span><span>${itemsSubtotal.toFixed(3)} د.ك</span></div>${discount > 0 ? `<div style="display:flex;justify-content:space-between"><span>الخصم</span><span>-${discount.toFixed(3)} د.ك</span></div>` : ''}${deliveryFee > 0 ? `<div style="display:flex;justify-content:space-between"><span>رسوم التوصيل</span><span>${deliveryFee.toFixed(3)} د.ك</span></div>` : ''}<div style="display:flex;justify-content:space-between;font-size:14px;font-weight:900;border-top:2px double #000;margin-top:5px;padding-top:5px"><span>الإجمالي</span><span>${grandTotal.toFixed(3)} د.ك</span></div></div>
+        <table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:right;border-bottom:1px solid #000;padding:3px 0">الصنف</th><th style="border-bottom:1px solid #000;padding:3px 0">الكمية</th><th style="text-align:left;border-bottom:1px solid #000;padding:3px 0">السعر</th></tr></thead><tbody>${(order.items || []).map(item => `<tr><td style="padding:4px 0;border-bottom:1px dotted #bbb">${escapeHtml(item.productName || '')}${item.offerDeal ? `<small style="display:block;font-weight:700">🎁 ${escapeHtml(item.offerDeal)}</small>` : ''}${item.notes ? `<small style="display:block">${escapeHtml(item.notes)}</small>` : ''}</td><td style="text-align:center;border-bottom:1px dotted #bbb">${Number(item.quantity || 0)}</td><td style="text-align:left;border-bottom:1px dotted #bbb">${formatNumberWithThreeDecimals((parseFloat(item.total) || 0) + getItemOfferSaving(item))}</td></tr>`).join('')}</tbody></table>
+        <div style="margin-top:8px;border-top:1px solid #000;padding-top:5px"><div style="display:flex;justify-content:space-between"><span>مجموع الأصناف</span><span>${(itemsSubtotal + offerTotal).toFixed(3)} د.ك</span></div>${offerSavings.map(row => `<div style="display:flex;justify-content:space-between;font-weight:700;color:#b91c1c"><span>${escapeHtml(row.label)}</span><span>-${row.amount.toFixed(3)} د.ك</span></div>`).join('')}${discount > 0 ? `<div style="display:flex;justify-content:space-between"><span>الخصم</span><span>-${discount.toFixed(3)} د.ك</span></div>` : ''}${deliveryFee > 0 ? `<div style="display:flex;justify-content:space-between"><span>رسوم التوصيل</span><span>${deliveryFee.toFixed(3)} د.ك</span></div>` : ''}<div style="display:flex;justify-content:space-between;font-size:14px;font-weight:900;border-top:2px double #000;margin-top:5px;padding-top:5px"><span>الإجمالي</span><span>${grandTotal.toFixed(3)} د.ك</span></div></div>
         <div style="text-align:center;border-top:1px dashed #aaa;margin-top:10px;padding-top:7px;font-size:10px"><b>تم تأكيد طلبك</b><br>شكراً لزيارتكم</div>
       </div>`;
     }

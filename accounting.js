@@ -10431,6 +10431,7 @@ function openProductModal(product = null) {
     document.getElementById('productNameEn').value = product.nameEn || '';
     document.getElementById('productCost').value = product.cost ?? '';
     document.getElementById('productPrice').value = product.price ?? '';
+    document.getElementById('productOriginalPrice').value = Number(product.originalPrice) > 0 ? product.originalPrice : '';
     unitSelect.value = product.unitId || '';
     countrySelect.value = product.countryOriginId || '';
     const fallbackOpeningQty = product.mainBranchId
@@ -10493,6 +10494,9 @@ function saveProduct() {
   const nameEn = document.getElementById('productNameEn').value.trim();
   const cost = Number(document.getElementById('productCost').value || 0);
   const price = Number(document.getElementById('productPrice').value || 0);
+  const originalPriceInput = Number(document.getElementById('productOriginalPrice')?.value || 0);
+  // السعر قبل الخصم: يحفظ فقط لو أكبر من سعر البيع، والفاتورة تطلع منه سطر «خصم».
+  const originalPrice = originalPriceInput > price ? originalPriceInput : null;
   const unitId = document.getElementById('productUnit').value;
   const countryOriginId = document.getElementById('productCountryOrigin')?.value || null;
   const fixedExpiryEnabled = Boolean(document.getElementById('productFixedExpiryEnabled')?.checked);
@@ -10534,6 +10538,7 @@ function saveProduct() {
     nameEn,
     cost,
     price,
+    originalPrice,
     unitId,
     countryOriginId: countryOriginId || null,
     fixedExpiryEnabled,

@@ -4463,9 +4463,18 @@ function refreshUI() {
 	      return category && category.parentId ? categories.find(c => c.id === category.parentId) : null;
 	    }
 
+	    // ترتيب الأقسام يُضبط من صفحة الأقسام في المحاسبة (sortOrder)؛ الأقسام بدون ترتيب تبقى بترتيبها القديم بعدها.
+	    function categorySortValue(category) {
+	      const value = Number(category?.sortOrder);
+	      return Number.isFinite(value) && value > 0 ? value : Infinity;
+	    }
+
 	    function getCashierCategoryRows() {
 	      const rows = allProductCategories.length ? allProductCategories : allCategories;
-	      return rows.map(category => ({
+	      return rows.map((category, index) => ({ category, index }))
+	        .sort((a, b) => (categorySortValue(a.category) - categorySortValue(b.category)) || (a.index - b.index))
+	        .map(({ category }) => category)
+	        .map(category => ({
 	        ...category,
 	        nameAr: category.nameAr || category.name || '',
 	        nameEn: category.nameEn || '',

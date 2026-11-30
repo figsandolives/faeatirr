@@ -11284,8 +11284,9 @@ function renderProductCategoriesSection() {
   if (assignBtn) assignBtn.disabled = !parentId;
   if (backBtn) backBtn.disabled = !parentId;
 
-  const entries = Object.entries(categories)
-    .filter(([, cat]) => (cat.parentId || null) === parentId)
+  const siblings = sortedCategorySiblings(parentId);
+  const positionOf = new Map(siblings.map(([id], index) => [id, index + 1]));
+  const entries = siblings
     .filter(([, cat]) => {
       if (!search) return true;
       const name = `${cat.nameAr || ''} ${cat.nameEn || ''} ${cat.name || ''}`.toLowerCase();
@@ -11305,11 +11306,19 @@ function renderProductCategoriesSection() {
       : `${productCount} ${window.i18n.t('products')}`;
     const card = document.createElement('div');
     card.className = 'card light';
+    const position = positionOf.get(id);
     card.innerHTML = `
       <div class="row" style="justify-content: space-between;">
-        <div>
-          <strong>${getLocalizedName(cat)}</strong>
-          <div class="helper">${countText}</div>
+        <div class="row" style="gap: 10px; align-items: center; flex-wrap: nowrap;">
+          <div class="category-order" title="ترتيب القسم في الكاشير" style="display: flex; align-items: center; gap: 4px; flex: none;">
+            <button class="btn ghost small" data-action="up" ${position === 1 ? 'disabled' : ''} title="لفوق" style="padding: 2px 8px;">▲</button>
+            <input class="input" data-action="position" type="number" min="1" max="${siblings.length}" value="${position}" title="رقم الترتيب" style="width: 56px; padding: 4px; text-align: center;" />
+            <button class="btn ghost small" data-action="down" ${position === siblings.length ? 'disabled' : ''} title="لتحت" style="padding: 2px 8px;">▼</button>
+          </div>
+          <div>
+            <strong>${getLocalizedName(cat)}</strong>
+            <div class="helper">${countText}</div>
+          </div>
         </div>
         <div class="row">
           <button class="btn ghost small" data-action="open">${window.i18n.t('view')}</button>
@@ -11327,11 +11336,48 @@ function renderProductCategoriesSection() {
       openCategoryModal(cat.parentId || null, id);
     });
     card.querySelector('[data-action="delete"]').addEventListener('click', () => deleteCategory(id));
+    card.querySelector('[data-action="up"]').addEventListener('click', () => moveCategoryTo(id, parentId, position - 1));
+    card.querySelector('[data-action="down"]').addEventListener('click', () => moveCategoryTo(id, parentId, position + 1));
+    card.querySelector('[data-action="position"]').addEventListener('change', (event) => moveCategoryTo(id, parentId, Number(event.target.value)));
     list.appendChild(card);
   });
 
   renderCategoryBreadcrumb();
   renderCategoryProductsList();
+}
+
+// ترتيب الأقسام (sortOrder): نفس الترتيب يظهر في شاشة الكاشير.
+// الأقسام بدون رقم ترتيب تبقى بترتيبها القديم بعد المرتبة.
+function categorySortValue(category) {
+  const value = Number(category?.sortOrder);
+  return Number.isFinite(value) && value > 0 ? value : Infinity;
+}
+
+function sortedCategorySiblings(parentId) {
+  const categories = state.cache.productCategories || {};
+  return Object.entries(categories)
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry: [, cat] }) => (cat.parentId || null) === (parentId || null))
+    .sort((a, b) => (categorySortValue(a.entry[1]) - categorySortValue(b.entry[1])) || (a.index - b.index))
+    .map(({ entry }) => entry);
+}
+
+function moveCategoryTo(categoryId, parentId, targetPosition) {
+  const ids = sortedCategorySiblings(parentId).map(([id]) => id);
+  const from = ids.indexOf(categoryId);
+  if (from < 0) return;
+  const to = Math.min(Math.max(Math.round(Number(targetPosition) || 1), 1), ids.length) - 1;
+  if (to === from) { renderProductCategoriesSection(); return; }
+  ids.splice(from, 1);
+  ids.splice(to, 0, categoryId);
+  const updates = {};
+  const categories = state.cache.productCategories || {};
+  ids.forEach((id, index) => {
+    updates[`productCategories/${id}/sortOrder`] = index + 1;
+    if (categories[id]) categories[id].sortOrder = index + 1;
+  });
+  renderProductCategoriesSection();
+  db.ref().update(updates);
 }
 
 function renderCategoryBreadcrumb() {

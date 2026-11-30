@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Accounting & Inventory</title>
   <link rel="stylesheet" href="style.css" />
+  <style>
+    #categoryList > .card { cursor: grab; }
+    #categoryList > .card:active { cursor: grabbing; }
+    #categoryList .category-drag-ghost { opacity: .35; outline: 2px dashed #194433; }
+  </style>
 </head>
 <body>
   <div class="layout">
@@ -675,10 +680,11 @@
   <script src="https://unpkg.com/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/sortablejs@1.15.2/Sortable.min.js"></script>
   <script src="translation.js?v=20261018-issue-use-v1"></script>
   <script src="figs-rtdb.js?v=20261016-audit-v1"></script>
   <script src="invoice-cancellation.js?v=20261008-stock-v1"></script>
-  <script src="accounting.js?v=20261130-cat-order"></script>
+  <script src="accounting.js?v=20261130-cat-drag"></script>
   <script src="label-print-bridge.js?v=20261016-rtdb-all-v2"></script>
 </body>
 </html>

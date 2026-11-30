@@ -11310,11 +11310,8 @@ function renderProductCategoriesSection() {
     card.innerHTML = `
       <div class="row" style="justify-content: space-between;">
         <div class="row" style="gap: 10px; align-items: center; flex-wrap: nowrap;">
-          <div class="category-order" title="ترتيب القسم في الكاشير" style="display: flex; align-items: center; gap: 4px; flex: none;">
-            <button class="btn ghost small" data-action="up" ${position === 1 ? 'disabled' : ''} title="لفوق" style="padding: 2px 8px;">▲</button>
-            <input class="input" data-action="position" type="number" min="1" max="${siblings.length}" value="${position}" title="رقم الترتيب" style="width: 56px; padding: 4px; text-align: center;" />
-            <button class="btn ghost small" data-action="down" ${position === siblings.length ? 'disabled' : ''} title="لتحت" style="padding: 2px 8px;">▼</button>
-          </div>
+          <span class="category-drag" title="اسحب لتغيير الترتيب" style="cursor: grab; font-size: 20px; line-height: 1; color: #9ca3af; user-select: none; touch-action: none; ${search ? 'display: none;' : ''}">⠿</span>
+          <span class="category-position" style="flex: none; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 999px; background: #194433; color: #fff; font-weight: 800; display: inline-flex; align-items: center; justify-content: center;">${position}</span>
           <div>
             <strong>${getLocalizedName(cat)}</strong>
             <div class="helper">${countText}</div>
@@ -11336,14 +11333,36 @@ function renderProductCategoriesSection() {
       openCategoryModal(cat.parentId || null, id);
     });
     card.querySelector('[data-action="delete"]').addEventListener('click', () => deleteCategory(id));
-    card.querySelector('[data-action="up"]').addEventListener('click', () => moveCategoryTo(id, parentId, position - 1));
-    card.querySelector('[data-action="down"]').addEventListener('click', () => moveCategoryTo(id, parentId, position + 1));
-    card.querySelector('[data-action="position"]').addEventListener('change', (event) => moveCategoryTo(id, parentId, Number(event.target.value)));
+    card.dataset.categoryId = id;
     list.appendChild(card);
   });
 
+  bindCategoryDragSort(list, parentId, Boolean(search));
   renderCategoryBreadcrumb();
   renderCategoryProductsList();
+}
+
+// سحب وإفلات لترتيب الأقسام: الأرقام تتغير أثناء السحب، والترتيب ينحفظ لما تفلت القسم.
+function bindCategoryDragSort(list, parentId, disabled) {
+  if (list._categorySortable) { list._categorySortable.destroy(); list._categorySortable = null; }
+  if (disabled || typeof Sortable === 'undefined') return;
+  const renumber = () => list.querySelectorAll('.category-position').forEach((badge, index) => { badge.textContent = index + 1; });
+  list._categorySortable = Sortable.create(list, {
+    animation: 160,
+    handle: '.card',
+    filter: 'button, input',
+    preventOnFilter: false,
+    delay: 120,
+    delayOnTouchOnly: true,
+    ghostClass: 'category-drag-ghost',
+    onChange: renumber,
+    onEnd: (event) => {
+      renumber();
+      if (event.oldIndex === event.newIndex) return;
+      const ids = [...list.querySelectorAll('[data-category-id]')].map(card => card.dataset.categoryId);
+      saveCategoryOrder(ids);
+    }
+  });
 }
 
 // ترتيب الأقسام (sortOrder): نفس الترتيب يظهر في شاشة الكاشير.
@@ -11362,21 +11381,13 @@ function sortedCategorySiblings(parentId) {
     .map(({ entry }) => entry);
 }
 
-function moveCategoryTo(categoryId, parentId, targetPosition) {
-  const ids = sortedCategorySiblings(parentId).map(([id]) => id);
-  const from = ids.indexOf(categoryId);
-  if (from < 0) return;
-  const to = Math.min(Math.max(Math.round(Number(targetPosition) || 1), 1), ids.length) - 1;
-  if (to === from) { renderProductCategoriesSection(); return; }
-  ids.splice(from, 1);
-  ids.splice(to, 0, categoryId);
+function saveCategoryOrder(ids) {
   const updates = {};
   const categories = state.cache.productCategories || {};
   ids.forEach((id, index) => {
     updates[`productCategories/${id}/sortOrder`] = index + 1;
     if (categories[id]) categories[id].sortOrder = index + 1;
   });
-  renderProductCategoriesSection();
   db.ref().update(updates);
 }
 

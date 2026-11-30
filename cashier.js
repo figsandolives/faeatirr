@@ -6353,11 +6353,16 @@ function showNumericKeypadForInvoice(index, inputField) {
               <span>-${invoiceDiscountTotal.toFixed(3)} د.ك</span>
             </div>
           ` : ''}
-          <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 900; margin-top: 5px; border-top: 2px double #000; padding-top: 5px;">
+          ${invoiceDeliveryFee > 0 ? `
+            <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 2px;">
+              <span>رسوم التوصيل:</span>
+              <span>${invoiceDeliveryFee.toFixed(3)} د.ك</span>
+            </div>
+          ` : ''}
+          <div style="display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; font-weight: 900; margin-top: 5px; border-top: 2px double #000; padding-top: 5px;">
             <span>الإجمالي:</span>
-            <span>${invoiceOfferTotal > 0 ? `<s style="font-size: 10px; font-weight: 700; margin-inline-end: 4px;">${(invoiceGrandTotal + invoiceOfferTotal).toFixed(3)}</s>` : ''}${invoiceGrandTotal.toFixed(3)} د.ك</span>
+            <span style="display: inline-flex; align-items: baseline; gap: 8px;">${invoiceOfferTotal > 0 ? `<s style="font-size: 10px; font-weight: 700;">${(invoiceGrandTotal + invoiceOfferTotal).toFixed(3)}</s>` : ''}<span>${invoiceGrandTotal.toFixed(3)} د.ك</span></span>
           </div>
-          ${invoiceOfferTotal > 0 ? `<div style="text-align: center; font-size: 11px; font-weight: 800; margin-top: 4px; border: 1px dashed #000; padding: 3px;">وفّرت ${invoiceOfferTotal.toFixed(3)} د.ك 🎉</div>` : ''}
           ${order.paymentMethod === 'cash' && (parseFloat(order.cashReceived) || 0) > 0 ? `
             <div style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 5px;">
               <span>المستلم:</span>

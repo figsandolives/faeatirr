@@ -1285,7 +1285,13 @@ function bindOrderEditForm() {
           qty: qty > 0 ? qty : 1,
           unit: product.unit || 'حبة',
           notes: '',
-          total: Number((Number(product.price || 0) * (qty > 0 ? qty : 1)).toFixed(3))
+          total: Number((Number(product.price || 0) * (qty > 0 ? qty : 1)).toFixed(3)),
+          // العروض: نفس ما يحفظه الكاشير، عشان الفاتورة تطلع سطر «خصم الجمعة البيضاء».
+          ...(Number(product.originalPrice) > Number(product.price || 0) ? {
+            originalPrice: Number(product.originalPrice),
+            offerLabel: String(product.offerLabel || '').trim() || 'خصم',
+            ...(product.offerDeal ? { offerDeal: String(product.offerDeal) } : {})
+          } : {})
         });
       }
       els.orderAddQty.value = 1;

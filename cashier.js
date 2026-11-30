@@ -1528,8 +1528,17 @@
     // العروض (مثل «عروض الجمعة البيضاء»): الصنف يحمل سعره قبل الخصم originalPrice.
     // الفاتورة تعرض الصنف بسعره قبل الخصم، وتحت مجموع الأصناف سطر «خصم الجمعة البيضاء» (أو «خصم»).
     // للعرض فقط: item.total والإجمالي والمحاسبة كما هي بدون تغيير.
+    // صنف عرض انحفظ بدون سعره قبل الخصم (مثلاً أضيف من صفحة قديمة ما تحدّثت):
+    // ناخذه من منتج العرض نفسه، بشرط إن سعر الصنف هو سعر العرض.
+    function getItemOfferProduct(item) {
+      if (!item?.productId || parseFloat(item?.originalPrice) > 0) return null;
+      const product = allProducts.find(p => p && p.id === item.productId);
+      if (!product || !String(product.offerLabel || '').trim()) return null;
+      return Math.abs((parseFloat(product.price) || 0) - (parseFloat(item.price) || 0)) < 0.0005 ? product : null;
+    }
+
     function getItemOfferUnitBefore(item) {
-      const before = parseFloat(item?.originalPrice) || 0;
+      const before = parseFloat(item?.originalPrice) || parseFloat(getItemOfferProduct(item)?.originalPrice) || 0;
       const price = parseFloat(item?.price) || 0;
       return before > price ? before : 0;
     }
@@ -1545,7 +1554,7 @@
       (order?.items || []).forEach(item => {
         const amount = getItemOfferSaving(item);
         if (!(amount > 0)) return;
-        const label = String(item.offerLabel || '').trim() || 'خصم';
+        const label = String(item.offerLabel || getItemOfferProduct(item)?.offerLabel || '').trim() || 'خصم';
         groups.set(label, (groups.get(label) || 0) + amount);
       });
       return [...groups.entries()]

@@ -1562,6 +1562,48 @@
         .sort((a, b) => (a.label === 'خصم') - (b.label === 'خصم'));
     }
 
+    // فاتورة فيها أصناف عرض باسم (مثل «خصم الجمعة البيضاء»): أصناف العرض لحالها بمجموعها وخصمها وإجماليها،
+    // ثم «مجموع الأصناف الأخرى». يرجع null لو ما فيها أصناف عرض (تبقى الفاتورة بالشكل القديم).
+    function getOrderOfferSplit(order) {
+      const groups = new Map();
+      let otherBefore = 0;
+      const otherSavings = new Map();
+      (order?.items || []).forEach(item => {
+        const saving = getItemOfferSaving(item);
+        const before = getItemGrossTotal(item) + saving;
+        const label = saving > 0 ? (String(item.offerLabel || getItemOfferProduct(item)?.offerLabel || '').trim() || 'خصم') : '';
+        if (label && label !== 'خصم') {
+          const group = groups.get(label) || { label, title: `مجموع أصناف ${label.replace(/^خصم\s+/, '')}`, before: 0, saving: 0 };
+          group.before += before;
+          group.saving += saving;
+          groups.set(label, group);
+        } else {
+          otherBefore += before;
+          if (label) otherSavings.set(label, (otherSavings.get(label) || 0) + saving);
+        }
+      });
+      if (!groups.size) return null;
+      const r3 = value => Math.round(value * 1000) / 1000;
+      return {
+        groups: [...groups.values()].map(group => ({ ...group, before: r3(group.before), saving: r3(group.saving), after: r3(group.before - group.saving) })),
+        otherBefore: r3(otherBefore),
+        otherSavings: [...otherSavings.entries()].map(([label, amount]) => ({ label, amount: r3(amount) }))
+      };
+    }
+
+    // أسطر مجموع الفاتورة لأصناف العرض: row(label, value, kind) يرسم السطر بأسلوب كل فاتورة (kind: '' / 'discount' / 'subtotal').
+    function offerSplitTotalsMarkup(split, row) {
+      let html = '';
+      split.groups.forEach(group => {
+        html += row(group.title, `${group.before.toFixed(3)} د.ك`, '');
+        html += row(group.label, `-${group.saving.toFixed(3)} د.ك`, 'discount');
+        html += row('الإجمالي', `${group.after.toFixed(3)} د.ك`, 'subtotal');
+      });
+      if (split.otherBefore > 0) html += row('مجموع الأصناف الأخرى', `${split.otherBefore.toFixed(3)} د.ك`, '');
+      split.otherSavings.forEach(entry => { html += row(entry.label, `-${entry.amount.toFixed(3)} د.ك`, 'discount'); });
+      return html;
+    }
+
     function getProductOfferFields(product) {
       const before = parseFloat(product?.originalPrice) || 0;
       if (!(before > (parseFloat(product?.price) || 0))) return {};
@@ -6279,6 +6321,7 @@ function showNumericKeypadForInvoice(index, inputField) {
   const invoiceGrandTotal = getOrderGrandTotal(order);
   const invoiceOfferSavings = getOrderOfferSavings(order);
   const invoiceOfferTotal = invoiceOfferSavings.reduce((sum, row) => sum + row.amount, 0);
+  const invoiceOfferSplit = getOrderOfferSplit(order);
   const modal = document.createElement('div');
   modal.className = 'modal-overlay';
   modal.innerHTML = `
@@ -6355,6 +6398,12 @@ function showNumericKeypadForInvoice(index, inputField) {
         </table>
 
         <div style="margin-top: 10px; border-top: 1px solid #000; padding-top: 5px; font-size: 11px;">
+          ${invoiceOfferSplit ? offerSplitTotalsMarkup(invoiceOfferSplit, (label, value, kind) => `
+            <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 2px;${kind === 'discount' ? ' font-weight: 700; color: #b91c1c;' : ''}${kind === 'subtotal' ? ' font-weight: 700; border-top: 1px solid #000; padding-top: 2px; margin-bottom: 6px;' : ''}">
+              <span>${escapeHtml(label)}:</span>
+              <span>${value}</span>
+            </div>
+          `) : `
           <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 2px;">
             <span>مجموع الأصناف:</span>
             <span>${(invoiceItemsSubtotal + invoiceOfferTotal).toFixed(3)} د.ك</span>
@@ -6364,7 +6413,7 @@ function showNumericKeypadForInvoice(index, inputField) {
               <span>${escapeHtml(row.label)}:</span>
               <span>-${row.amount.toFixed(3)} د.ك</span>
             </div>
-          `).join('')}
+          `).join('')}`}
           ${invoiceDiscountTotal > 0 ? `
             <div style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 2px; color: #b91c1c;">
               <span>المبلغ المخصوم:</span>
@@ -6378,7 +6427,7 @@ function showNumericKeypadForInvoice(index, inputField) {
             </div>
           ` : ''}
           <div style="display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; font-weight: 900; margin-top: 5px; border-top: 2px double #000; padding-top: 5px;">
-            <span>الإجمالي:</span>
+            <span>${invoiceOfferSplit ? 'الإجمالي النهائي' : 'الإجمالي'}:</span>
             <span style="display: inline-flex; align-items: baseline; gap: 8px;">${invoiceOfferTotal > 0 ? `<s style="font-size: 10px; font-weight: 700;">${(invoiceGrandTotal + invoiceOfferTotal).toFixed(3)}</s>` : ''}<span>${invoiceGrandTotal.toFixed(3)} د.ك</span></span>
           </div>
           ${order.paymentMethod === 'cash' && (parseFloat(order.cashReceived) || 0) > 0 ? `
@@ -6432,6 +6481,7 @@ function showNumericKeypadForInvoice(index, inputField) {
       const grandTotal = getOrderGrandTotal(order);
       const offerSavings = getOrderOfferSavings(order);
       const offerTotal = offerSavings.reduce((sum, row) => sum + row.amount, 0);
+      const offerSplit = getOrderOfferSplit(order);
       return `<div class="cashier-whatsapp-receipt" dir="rtl" style="width:72mm;padding:8px;background:#fff;color:#000;font-family:Cairo,Arial,sans-serif;font-size:11px;line-height:1.5">
         <div style="text-align:center;border-bottom:2px dashed #000;padding-bottom:8px;margin-bottom:8px">
           <img src="logo.png" alt="" style="width:68px;height:68px;object-fit:contain;display:block;margin:0 auto 5px" onerror="this.style.display='none'">
@@ -6440,7 +6490,7 @@ function showNumericKeypadForInvoice(index, inputField) {
         <div style="display:flex;justify-content:space-between;border-bottom:1px dashed #aaa;padding-bottom:5px;margin-bottom:6px"><span>فاتورة <b>#${escapeHtml(order.invoiceNumber)}</b></span><span>${escapeHtml(formatDate(order.timestamp))}</span></div>
         <div style="margin-bottom:7px"><b>العميل:</b> ${escapeHtml(order.customerName || '—')}<br><b>الهاتف:</b> <span dir="ltr">${escapeHtml(cashierWhatsappPhone(order.phoneNumber) || order.phoneNumber || '—')}</span>${order.address ? `<br><b>العنوان:</b> ${escapeHtml(order.address)}` : ''}</div>
         <table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:right;border-bottom:1px solid #000;padding:3px 0">الصنف</th><th style="border-bottom:1px solid #000;padding:3px 0">الكمية</th><th style="text-align:left;border-bottom:1px solid #000;padding:3px 0">السعر</th></tr></thead><tbody>${(order.items || []).map(item => `<tr><td style="padding:4px 0;border-bottom:1px dotted #bbb">${escapeHtml(item.productName || '')}${item.offerDeal && !String(item.productName || '').includes(item.offerDeal) ? `<small style="display:block;font-weight:700">🎁 ${escapeHtml(item.offerDeal)}</small>` : ''}${item.notes ? `<small style="display:block">${escapeHtml(item.notes)}</small>` : ''}</td><td style="text-align:center;border-bottom:1px dotted #bbb">${Number(item.quantity || 0)}</td><td style="text-align:left;border-bottom:1px dotted #bbb">${formatNumberWithThreeDecimals((parseFloat(item.total) || 0) + getItemOfferSaving(item))}</td></tr>`).join('')}</tbody></table>
-        <div style="margin-top:8px;border-top:1px solid #000;padding-top:5px"><div style="display:flex;justify-content:space-between"><span>مجموع الأصناف</span><span>${(itemsSubtotal + offerTotal).toFixed(3)} د.ك</span></div>${offerSavings.map(row => `<div style="display:flex;justify-content:space-between;font-weight:700;color:#b91c1c"><span>${escapeHtml(row.label)}</span><span>-${row.amount.toFixed(3)} د.ك</span></div>`).join('')}${discount > 0 ? `<div style="display:flex;justify-content:space-between"><span>الخصم</span><span>-${discount.toFixed(3)} د.ك</span></div>` : ''}${deliveryFee > 0 ? `<div style="display:flex;justify-content:space-between"><span>رسوم التوصيل</span><span>${deliveryFee.toFixed(3)} د.ك</span></div>` : ''}<div style="display:flex;justify-content:space-between;font-size:14px;font-weight:900;border-top:2px double #000;margin-top:5px;padding-top:5px"><span>الإجمالي</span><span>${grandTotal.toFixed(3)} د.ك</span></div></div>
+        <div style="margin-top:8px;border-top:1px solid #000;padding-top:5px">${offerSplit ? offerSplitTotalsMarkup(offerSplit, (label, value, kind) => `<div style="display:flex;justify-content:space-between${kind === 'discount' ? ';font-weight:700;color:#b91c1c' : ''}${kind === 'subtotal' ? ';font-weight:700;border-top:1px solid #000;margin-bottom:5px' : ''}"><span>${escapeHtml(label)}</span><span>${value}</span></div>`) : `<div style="display:flex;justify-content:space-between"><span>مجموع الأصناف</span><span>${(itemsSubtotal + offerTotal).toFixed(3)} د.ك</span></div>${offerSavings.map(row => `<div style="display:flex;justify-content:space-between;font-weight:700;color:#b91c1c"><span>${escapeHtml(row.label)}</span><span>-${row.amount.toFixed(3)} د.ك</span></div>`).join('')}`}${discount > 0 ? `<div style="display:flex;justify-content:space-between"><span>الخصم</span><span>-${discount.toFixed(3)} د.ك</span></div>` : ''}${deliveryFee > 0 ? `<div style="display:flex;justify-content:space-between"><span>رسوم التوصيل</span><span>${deliveryFee.toFixed(3)} د.ك</span></div>` : ''}<div style="display:flex;justify-content:space-between;font-size:14px;font-weight:900;border-top:2px double #000;margin-top:5px;padding-top:5px"><span>${offerSplit ? 'الإجمالي النهائي' : 'الإجمالي'}</span><span>${grandTotal.toFixed(3)} د.ك</span></div></div>
         <div style="text-align:center;border-top:1px dashed #aaa;margin-top:10px;padding-top:7px;font-size:10px"><b>تم تأكيد طلبك</b><br>شكراً لزيارتكم</div>
       </div>`;
     }
@@ -6586,6 +6636,9 @@ function showNumericKeypadForInvoice(index, inputField) {
           table-layout: fixed;
           width: 100% !important;
         }
+        /* الطابعة الحرارية تقسم الفاتورة الطويلة لصفحات، والمتصفح يكرر رأس الجدول (الصنف/الكمية/السعر) أول كل صفحة. */
+        .thermal-invoice thead { display: table-row-group; }
+        .thermal-invoice tr { break-inside: avoid; page-break-inside: avoid; }
         .thermal-invoice table:not(.notice-items) th:nth-child(2) { width: 13mm !important; }
         .thermal-invoice table:not(.notice-items) th:nth-child(3) { width: 17mm !important; }
         

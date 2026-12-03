@@ -7005,8 +7005,8 @@ function renderOnlineOrders() {
       <td>${escapeHtml(getOrderPaymentLabel(order))}</td>
       <td><div class="row" style="gap: 6px; flex-wrap: nowrap;"><button class="btn ghost small" data-action="print">طباعة</button><button class="btn ghost small" data-action="pdf">تحميل PDF</button></div></td>`;
     row.querySelector('input[type="checkbox"]').addEventListener('change', (event) => event.target.checked ? state.selectedOnlineOrders.add(order.id) : state.selectedOnlineOrders.delete(order.id));
-    row.querySelector('[data-action="print"]').addEventListener('click', () => printOrderInvoice(order));
-    row.querySelector('[data-action="pdf"]').addEventListener('click', () => downloadOrderInvoicePdf(order));
+    row.querySelector('[data-action="print"]').addEventListener('click', () => printOnlineOrderInvoice(order));
+    row.querySelector('[data-action="pdf"]').addEventListener('click', () => downloadOnlineOrderInvoicePdf(order));
     table.appendChild(row);
   });
   if (selectAll) selectAll.checked = pagination.items.length > 0 && pagination.items.every((order) => state.selectedOnlineOrders.has(order.id));
@@ -22508,12 +22508,98 @@ function openOrderInvoiceWindow(order, autoPrint = true) {
   if (autoPrint) setTimeout(() => printWindow.print(), 250);
 }
 
+// فاتورة الكاشير تنطبع من المحاسبة بنفس تصميمها في الكاشير (cashier-receipt.js).
+function buildCashierReceiptHtml(order) {
+  const inner = CashierReceipt.invoiceInner(order, { products: Object.entries(state.cache.products || {}).map(([id, product]) => ({ id, ...product })) });
+  return CashierReceipt.printHtml(inner);
+}
+
+function openCashierReceiptWindow(order) {
+  const html = buildCashierReceiptHtml(order);
+  if (window.figsDesktop?.isDesktopApp) {
+    window.figsDesktop.printHtml({ html, type: 'receipt', silent: false }).catch((error) => {
+      console.error('Desktop receipt print failed:', error);
+      alert('تعذرت طباعة الفاتورة.');
+    });
+    return;
+  }
+  const printWindow = window.open('', '_blank', 'width=420,height=800');
+  if (!printWindow) return;
+  printWindow.document.write(html.replace('</body>', '<script>window.addEventListener("load",()=>setTimeout(()=>window.print(),300));<\/script></body>'));
+  printWindow.document.close();
+  printWindow.focus();
+}
+
 function printOrderInvoice(order) {
+  if (window.CashierReceipt) return openCashierReceiptWindow(order);
   openOrderInvoiceWindow(order, true);
 }
 
+// فاتورة الأونلاين تنطبع بنفس تصميم موقع متابعة الطلبات (online-invoice.js المشترك).
+const ONLINE_INVOICE_BASE = 'https://figsandolives.github.io/online-order-intake/';
+let onlineInvoiceImages = null;
+async function loadOnlineInvoiceImages() {
+  if (onlineInvoiceImages) return onlineInvoiceImages;
+  onlineInvoiceImages = new Map();
+  try {
+    const response = await fetch(`${PLATFORM_API_BASE}/catalog`, { headers: { Accept: 'application/json' } });
+    const catalog = await response.json();
+    (catalog?.products || []).forEach((product) => {
+      const image = String(product.image || (Array.isArray(product.images) ? product.images[0] : '') || '');
+      if (/^https:\/\//.test(image)) onlineInvoiceImages.set(String(product.id), image);
+    });
+  } catch (error) {
+    console.warn('Product images unavailable for online invoices.', error);
+  }
+  return onlineInvoiceImages;
+}
+
+async function buildOnlineInvoiceDocument(order, extraHead = '', extraBody = '') {
+  const images = await loadOnlineInvoiceImages();
+  const body = window.OnlineInvoice.html(order, { productImage: (id) => images.get(String(id)) || '' });
+  return `<!doctype html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>فاتورة ${escapeHtml(order.orderId || '')}</title><base href="${ONLINE_INVOICE_BASE}"><link href="https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@400;600;700;800;900&display=swap" rel="stylesheet"><link rel="stylesheet" href="online-invoice.css?v=20261203-wf-split"><style>html,body{margin:0;background:#fff}.print-sheet{display:block!important}</style>${extraHead}</head><body><div class="print-sheet">${body}</div>${extraBody}</body></html>`;
+}
+
+async function printOnlineOrderInvoice(order) {
+  if (!window.OnlineInvoice) return openOrderInvoiceWindow(order, true);
+  const printWindow = window.figsDesktop?.isDesktopApp ? null : window.open('', '_blank');
+  const autoPrint = '<script>window.addEventListener("load",async()=>{await document.fonts?.ready;setTimeout(()=>window.print(),300);});<\/script>';
+  const html = await buildOnlineInvoiceDocument(order, '', printWindow ? autoPrint : '');
+  if (window.figsDesktop?.isDesktopApp) {
+    window.figsDesktop.printHtml({ html, type: 'a4', silent: false }).catch((error) => {
+      console.error('Desktop invoice print failed:', error);
+      alert('تعذرت طباعة الفاتورة.');
+    });
+    return;
+  }
+  if (!printWindow) return;
+  printWindow.document.write(html);
+  printWindow.document.close();
+  printWindow.focus();
+}
+
+async function downloadOnlineOrderInvoicePdf(order) {
+  if (!window.OnlineInvoice) return downloadOrderInvoicePdf(order);
+  const fileName = `فاتورة-${String(order.orderId || 'invoice').replace(/[\\/:*?"<>|]/g, '-')}.pdf`;
+  if (window.figsDesktop?.isDesktopApp && typeof window.figsDesktop.savePdf === 'function') {
+    const html = await buildOnlineInvoiceDocument(order);
+    window.figsDesktop.savePdf({ html, fileName }).catch((error) => {
+      console.error('Desktop PDF save failed:', error);
+      alert('تعذر حفظ ملف PDF.');
+    });
+    return;
+  }
+  // نفس ملف PDF اللي يطلع من موقع المتابعة.
+  const pdfWindow = window.open('', '_blank', 'width=900,height=900');
+  if (!pdfWindow) return;
+  const head = '<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"><\/script><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"><\/script><script src="online-invoice.js?v=20261203-wf-split"><\/script>';
+  const run = `<p style="font-family:sans-serif;text-align:center;padding:20px">جارٍ تجهيز ملف PDF…</p><script>window.addEventListener("load",async()=>{try{document.querySelector(".print-sheet").remove();const doc=await OnlineInvoice.pdf(${JSON.stringify(order).replace(/</g, '\\u003c')},{productImage:id=>(${JSON.stringify(Object.fromEntries(await loadOnlineInvoiceImages()))})[id]||""});doc.save(${JSON.stringify(fileName)});document.querySelector("p").textContent="تم تحميل الملف";}catch(e){document.querySelector("p").textContent="تعذر تجهيز ملف PDF: "+e.message;}});<\/script>`;
+  pdfWindow.document.write(await buildOnlineInvoiceDocument(order, head, run));
+  pdfWindow.document.close();
+}
+
 function downloadOrderInvoicePdf(order) {
-  const html = buildOrderInvoiceHtml(order);
+  const html = window.CashierReceipt ? buildCashierReceiptHtml(order) : buildOrderInvoiceHtml(order);
   const invoiceNumber = String(getOrderInvoiceNumber(order) || 'invoice').replace(/[\\/:*?"<>|]/g, '-');
   if (window.figsDesktop?.isDesktopApp && typeof window.figsDesktop.savePdf === 'function') {
     window.figsDesktop.savePdf({
@@ -22525,7 +22611,7 @@ function downloadOrderInvoicePdf(order) {
     });
     return;
   }
-  openOrderInvoiceWindow(order, true);
+  printOrderInvoice(order);
 }
 
 function openOrderEditModal(order) {
